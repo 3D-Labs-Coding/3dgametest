@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Cylinder Dash Arena – Health & Stamina UI Fixed</title>
+<style>
+body { margin:0; overflow:hidden; background:#000; font-family:Arial; }
+#hud {
+  position:absolute; top:10px; left:10px; color:#fff;
+  background: rgba(0,0,0,0.65); padding:10px 14px;
+  border-radius:10px; font-size:14px; line-height:1.4; z-index:10;
+  display:none;
+}
+#hint {
+  position:absolute; bottom:20px; width:100%; text-align:center;
+  color:#aaa; font-size:14px; z-index:10; display:none;
+}
+
+.barContainer {
+  position:absolute; left:10px; width:140px; height:20px;
+  background:#222; border:2px solid #555; border-radius:4px; overflow:hidden;
+  font-size:12px; color:#fff; text-align:center; line-height:20px; z-index:10;
+}
+#healthBar { width:100%; background:red; position:absolute; top:0; left:0; }
+#staminaBar { width:100%; background:blue; position:absolute; top:0; left:0; }
+#dashCooldown {
+  position:absolute; bottom:10px; left:10px;
+  background: rgba(128,128,128,0.8); color:#fff;
+  padding: 4px 8px; font-size:12px; border-radius:6px;
+  font-family: Arial, sans-serif; z-index:10; min-width:32px;
+  text-align:center;
+}
+
+#startScreen {
+  position:absolute; inset:0; display:flex; flex-direction:column;
+  justify-content:center; align-items:center; background: rgba(0,0,0,0.95);
+  z-index:20;
+}
+#startScreen h1 { color:#00ccff; font-size:48px; margin-bottom:40px; }
+.menuButton {
+  background:#222; color:#fff; border:2px solid #00ccff;
+  padding:12px 24px; margin:12px; font-size:24px; cursor:pointer;
+  border-radius:8px; width:200px; text-align:center; transition:0.2s;
+}
+.menuButton:hover { background:#00ccff; color:#000; }
+</style>
+</head>
+<body>
+
+<!-- Start screen -->
+<div id="startScreen">
+  <h1>Dash Arena</h1>
+  <div class="menuButton" id="playBtn">Play</div>
+  <div class="menuButton" id="lockerBtn">Locker</div>
+  <div class="menuButton" id="shopBtn">Shop</div>
+  <div class="menuButton" id="settingsBtn">Settings</div>
+</div>
+
+<!-- HUD -->
+<div id="hud">
+  <b>Dash Movement Sandbox</b><br>
+  WASD: Move<br>Shift: Sprint<br>Ctrl: Dash<br>Space: Jump / Wall Jump<br>V: 1st / 3rd Person
+</div>
+<div id="hint">Click to lock mouse</div>
+
+<!-- Health & Stamina Bars -->
+<div class="barContainer" style="bottom:70px;">
+  <div id="healthBar">100 / 100</div>
+</div>
+<div class="barContainer" style="bottom:45px;">
+  <div id="staminaBar">100 / 100</div>
+</div>
+<div id="dashCooldown">0.0</div>
+
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script>
+let gameStarted=false;
+const startScreen=document.getElementById('startScreen');
+const playBtn=document.getElementById('playBtn');
+const hud=document.getElementById('hud');
+const hint=document.getElementById('hint');
+const healthBar=document.getElementById('healthBar');
+const staminaBar=document.getElementById('staminaBar');
+const dashUI=document.getElementById('dashCooldown');
+
+let health=100, stamina=100;
+const maxHealth=100, maxStamina=100;
+
+playBtn.addEventListener('click',()=>{
+  startScreen.style.display='none';
+  hud.style.display='block';
+  hint.style.display='block';
+  gameStarted=true;
+});
+
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x2b2b2b);
+const camera=new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 500);
+const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.AmbientLight(0xffffff,1));
+
+
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(300,300), new THREE.MeshBasicMaterial({color:0x4c4c4c}));
+ground.rotation.x=-Math.PI/2; scene.add(ground);
+const walls=[];
+function createWall(x){const wall=new THREE.Mesh(new THREE.BoxGeometry(1,6,80), new THREE.MeshBasicMaterial({color:0x8a8a8a})); wall.position.set(x,3,0); scene.add(wall); walls.push(wall);}
+createWall(-12); createWall(12);
+
+
+const player=new THREE.Object3D(); player.position.set(0,0.8,0); scene.add(player);
+const body=new THREE.Group();
+const material=new THREE.MeshBasicMaterial({color:0x00ccff});
+const torso=new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.5,1,16), material); torso.position.y=0.8; body.add(torso);
+const head=new THREE.Mesh(new THREE.SphereGeometry(0.5,16,16), material); head.position.y=1.3; body.add(head);
+const feet=new THREE.Mesh(new THREE.SphereGeometry(0.5,16,16), material); feet.position.y=0.3; body.add(feet);
+player.add(body);
+
+
+const keys={};
+window.addEventListener('keydown',e=>keys[e.key.toLowerCase()]=true);
+window.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.body.addEventListener('click',()=>{
+  if(!gameStarted) return;
+  document.body.requestPointerLock();
+  hint.style.display='none';
+});
+
+
+let yaw=0,pitch=0;
+const mouseSensitivity=0.002*(1-0.00241);
+document.addEventListener('mousemove',e=>{
+  if(!gameStarted || document.pointerLockElement!==document.body) return;
+  yaw-=e.movementX*mouseSensitivity;
+  pitch-=e.movementY*mouseSensitivity;
+  pitch=Math.max(-1.15,Math.min(1.15,pitch));
+});
+let firstPerson=true, camToggleReady=true;
+window.addEventListener('keydown', e=>{if(e.key.toLowerCase()==='v'&&camToggleReady){firstPerson=!firstPerson;camToggleReady=false;}});
+window.addEventListener('keyup', e=>{if(e.key.toLowerCase()==='v') camToggleReady=true;});
+
+
+let vx=0,vy=0,vz=0;
+const gravity=-0.03, walkAccel=0.045, sprintAccel=0.075, maxSpeed=0.55, HARD_SPEED_LIMIT=0.7;
+let grounded=true, dashCooldownFrames=0, wallLockTimer=0;
+
+function updateMovement(){
+  player.rotation.y=yaw;
+  const sin=Math.sin(yaw), cos=Math.cos(yaw);
+  const forwardX=-sin, forwardZ=-cos, rightX=cos, rightZ=-sin;
+  const accel=keys['shift']?sprintAccel:walkAccel;
+
+  if(keys['w']){vx+=forwardX*accel; vz+=forwardZ*accel;}
+  if(keys['s']){vx-=forwardX*accel; vz-=forwardZ*accel;}
+  if(keys['a']){vx-=rightX*accel; vz-=rightZ*accel;}
+  if(keys['d']){vx+=rightX*accel; vz+=rightZ*accel;}
+
+  // Dash with 1.5s cooldown
+  if(keys['control'] && dashCooldownFrames<=0 && wallLockTimer===0){
+    vx+=forwardX*0.6; vz+=forwardZ*0.6;
+    dashCooldownFrames=90;
+  }
+  if(dashCooldownFrames>0) dashCooldownFrames--;
+
+
+  if(keys[' '] && grounded){ vy=0.6; grounded=false;}
+  vy+=gravity;
+
+
+  vx=Math.max(-maxSpeed,Math.min(maxSpeed,vx)); vz=Math.max(-maxSpeed,Math.min(maxSpeed,vz));
+  vx*=grounded?0.82:0.94; vz*=grounded?0.82:0.94;
+
+  player.position.x+=vx; player.position.y+=vy; player.position.z+=vz;
+  grounded=false;
+  if(player.position.y<=0.8){player.position.y=0.8; vy=0; grounded=true;}
+
+  let touchingWall=false;
+  walls.forEach(w=>{
+    const dx=player.position.x-w.position.x;
+    if(Math.abs(dx)<1){touchingWall=true; wallLockTimer=6; player.position.x=dx<0?w.position.x-1:w.position.x+1; vx=0;}
+  });
+  if(!grounded && touchingWall && vy<0) vy=0;
+  if(!grounded && touchingWall && keys[' ']){vy=0.55; vx+=Math.sign(vx||1)*0.6;}
+  if(wallLockTimer>0) wallLockTimer--;
+
+  vx=Math.max(-HARD_SPEED_LIMIT, Math.min(HARD_SPEED_LIMIT,vx));
+  vz=Math.max(-HARD_SPEED_LIMIT, Math.min(HARD_SPEED_LIMIT,vz));
+
+
+  if(keys['w']||keys['a']||keys['s']||keys['d']) stamina=Math.max(0, stamina-0.05);
+  else stamina=Math.min(maxStamina, stamina+0.1);
+}
+
+function updateCamera(){
+  camera.rotation.order='YXZ';
+  camera.rotation.y=yaw; camera.rotation.x=pitch;
+  if(firstPerson){camera.position.set(player.position.x,player.position.y+1.2,player.position.z); body.visible=false;}
+  else{
+    const dist=5;
+    camera.position.set(player.position.x+Math.sin(yaw)*dist, player.position.y+2, player.position.z+Math.cos(yaw)*dist);
+    camera.lookAt(player.position.x, player.position.y+1.2, player.position.z);
+    body.visible=true;
+  }
+}
+
+function animate(){
+  requestAnimationFrame(animate);
+  if(!gameStarted) return;
+  updateMovement();
+  updateCamera();
+  renderer.render(scene,camera);
+
+
+  dashUI.textContent=(dashCooldownFrames/60).toFixed(1);
+  healthBar.style.width=(health/maxHealth*100)+'%';
+  healthBar.textContent=Math.round(health)+' / '+maxHealth;
+  staminaBar.style.width=(stamina/maxStamina*100)+'%';
+  staminaBar.textContent=Math.round(stamina)+' / '+maxStamina;
+}
+
+window.addEventListener('resize',()=>{
+  camera.aspect=window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth,window.innerHeight);
+});
+
+animate();
+</script>
+</body>
+</html>
